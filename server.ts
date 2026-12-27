@@ -83,7 +83,7 @@ app.use(express.static(path.join(process.cwd(), "public")));
 export async function verifyOwner(req: OwnerRequest, res: Response, next: NextFunction) {
   try {
     const authorization = req.headers.authorization || "";
-    const match = /^Bearer\\s+(.+)$/i.exec(authorization.trim());
+    const match = /^Bearer\s+(.+)$/i.exec(authorization.trim());
     const token = match?.[1]?.trim() || "";
     if (!token || token.length > 8192) return res.status(401).json({ error: "A valid Supabase bearer token is required." });
     const userClient = createClient(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, {
