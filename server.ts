@@ -74,15 +74,18 @@ app.use(cors({
 }));
 app.use(express.json({ limit: "256kb" }));
 app.use("/api/", rateLimit({ windowMs: 60_000, max: 60 }));
+app.use("/api", (req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  return verifyOwner(req as OwnerRequest, res, next);
+});
 app.use(express.static(path.join(process.cwd(), "public")));
 
 export async function verifyOwner(req: OwnerRequest, res: Response, next: NextFunction) {
   try {
     const authorization = req.headers.authorization || "";
-    const token = authorization.toLowerCase().startsWith("bearer ")
-      ? authorization.slice(7).trim()
-      : "";
-    if (!token) return res.status(401).json({ error: "A valid Supabase bearer token is required." });
+    const match = /^Bearer\s+(.+)$/i.exec(authorization.trim());
+    const token = match?.[1]?.trim() || "";
+    if (!token || token.length > 8192) return res.status(401).json({ error: "A valid Supabase bearer token is required." });
     const userClient = createClient(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, {
       global: { headers: { Authorization: `Bearer ${token}` } },
       auth: { persistSession: false, autoRefreshToken: false }
@@ -108,7 +111,7 @@ app.get("/health", (_req, res) => res.status(200).json({
   environment: config.NODE_ENV
 }));
 
-app.get("/api/nexus/health", verifyOwner, asyncHandler(async (req, res) => {
+app.get("/api/nexus/health", asyncHandler(async (req, res) => {
   const { count, error } = await req.db!.from("nexus_tasks")
     .select("id", { count: "exact", head: true })
     .eq("owner_user_id", req.ownerId)
@@ -120,7 +123,7 @@ app.get("/api/nexus/health", verifyOwner, asyncHandler(async (req, res) => {
   return res.json({ ok: true, database: "connected", taskCount: count ?? 0, shopDomain: config.SHOPIFY_STORE_DOMAIN });
 }));
 
-app.get("/api/nexus/state", verifyOwner, asyncHandler(async (req, res) => {
+app.get("/api/nexus/state", asyncHandler(async (req, res) => {
   const db = req.db!;
   const [tasks, approvals, agents, missions, performance, ledger, audit] = await Promise.all([
     db.from("nexus_tasks").select("*").eq("owner_user_id", req.ownerId).eq("shop_domain", config.SHOPIFY_STORE_DOMAIN).order("created_at", { ascending: false }).limit(100),
@@ -165,7 +168,7 @@ const CreateTaskSchema = z.object({
   payload: z.record(z.string(), z.unknown()).default({})
 });
 
-app.post("/api/tasks", verifyOwner, asyncHandler(async (req, res) => {
+app.post("/api/tasks", asyncHandler(async (req, res) => {
   const parsed = CreateTaskSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid task payload.", details: parsed.error.flatten() });
   const task = parsed.data;
@@ -195,7 +198,7 @@ const ApprovalDecisionSchema = z.object({
   reviewer_note: z.string().max(2000).optional()
 });
 
-app.post("/api/nexus/approvals/:id/decide", verifyOwner, asyncHandler(async (req, res) => {
+app.post("/api/nexus/approvals/:id/decide", asyncHandler(async (req, res) => {
   const parsed = ApprovalDecisionSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Decision must be approved or rejected." });
   const approvalId = z.string().uuid().safeParse(req.params.id);
@@ -219,7 +222,7 @@ app.post("/api/nexus/approvals/:id/decide", verifyOwner, asyncHandler(async (req
   });
 }));
 
-app.post("/api/nexus/command", verifyOwner, asyncHandler(async (req, res) => {
+app.post("/api/nexus/command", asyncHandler(async (req, res) => {
   const message = req.body?.message;
   if (typeof message !== "string" || !message.trim() || message.length > 8000) {
     return res.status(400).json({ error: "Command message must be 1 to 8,000 characters." });
@@ -233,7 +236,7 @@ app.post("/api/nexus/command", verifyOwner, asyncHandler(async (req, res) => {
   }
 }));
 
-app.post("/api/nexus/orchestrate", verifyOwner, asyncHandler(async (req, res) => {
+app.post("/api/nexus/orchestrate", asyncHandler(async (req, res) => {
   const directive = req.body?.directive;
   if (typeof directive !== "string" || !directive.trim() || directive.length > 8000) {
     return res.status(400).json({ error: "Directive must be 1 to 8,000 characters." });
